@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "installCommand": "npm --prefix 02_Implementation ci",
+  "buildCommand": "npm --prefix 02_Implementation run build",
+  "functions": {
+    "api/*.mjs": {
+      "includeFiles": "01_plan/TestStrategy.md"
+    }
+  }
+}

@@ -1,0 +1,6 @@
+.env
+/public/
+/02_Implementation/node_modules/
+/.vercel/
+.vercel
+.env*

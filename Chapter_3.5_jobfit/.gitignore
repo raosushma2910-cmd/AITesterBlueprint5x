@@ -30,3 +30,5 @@ test-results/
 # Local environment and secrets
 .env
 .env.*
+
+.vercel

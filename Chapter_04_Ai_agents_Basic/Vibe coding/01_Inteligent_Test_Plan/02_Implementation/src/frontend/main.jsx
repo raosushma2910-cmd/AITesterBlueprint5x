@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./style.css";
 
@@ -7,6 +7,9 @@ async function request(path, options = {}) {
     ...options,
     headers: { "Content-Type": "application/json", ...options.headers }
   });
+  if (!(response.headers.get("content-type") || "").includes("application/json")) {
+    throw new Error(`Server returned an unexpected response (HTTP ${response.status}). Check the deployment API.`);
+  }
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Request failed.");
   return result;
@@ -15,11 +18,13 @@ async function request(path, options = {}) {
 function App() {
   const [page, setPage] = useState("home");
   const [settings, setSettings] = useState(null);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [draft, setDraft] = useState({});
   const [provider, setProvider] = useState("groq");
   const [models, setModels] = useState([]);
   const [selectedModel, setSelectedModel] = useState("");
   const [loadingModels, setLoadingModels] = useState(false);
+  const modelRequestId = useRef(0);
   const [issueKey, setIssueKey] = useState("");
   const [plan, setPlan] = useState("");
   const [busy, setBusy] = useState("");
@@ -32,34 +37,44 @@ function App() {
     if (!data.ai.groqKeyConfigured) setProvider("ollama");
   }
 
-  async function loadModels() {
+  const loadModels = useCallback(async () => {
+    const requestId = ++modelRequestId.current;
     setLoadingModels(true);
     setNotice("");
     setModels([]);
     setSelectedModel("");
     try {
-      const data = await request(`/api/models/${provider}`);
+      const data = await request(`/api/models-${provider}`);
+      if (requestId !== modelRequestId.current) return;
       setModels(data.models);
       if (!data.models.length) setNotice("No models are available for this provider.");
     } catch (error) {
-      setNotice(error.message);
+      if (requestId === modelRequestId.current) setNotice(error.message);
     } finally {
-      setLoadingModels(false);
+      if (requestId === modelRequestId.current) setLoadingModels(false);
     }
-  }
+  }, [provider]);
 
   useEffect(() => {
-    loadSettings().catch((error) => setNotice(error.message));
+    loadSettings()
+      .then(() => setSettingsLoaded(true))
+      .catch((error) => setNotice(error.message));
   }, []);
+
+  useEffect(() => {
+    if (settingsLoaded) loadModels();
+  }, [settingsLoaded, loadModels]);
 
   function updateDraft(name, value) {
     setDraft((current) => ({ ...current, [name]: value }));
   }
 
   function chooseProvider(value) {
+    modelRequestId.current += 1;
     setProvider(value);
     setModels([]);
     setSelectedModel("");
+    setLoadingModels(false);
   }
 
   async function saveSettings(event) {
@@ -85,7 +100,7 @@ function App() {
     setBusy(service);
     setNotice("");
     try {
-      const data = await request(`/api/test/${service}`, {
+      const data = await request(`/api/test-${service}`, {
         method: "POST",
         body: JSON.stringify({
           provider,
@@ -205,23 +220,35 @@ function App() {
           <form onSubmit={saveSettings} className="settings-grid">
             <section className="setting-card">
               <div className="card-title"><span className="card-icon">J</span><div><h2>Jira connection</h2><p>Connect to your Jira workspace</p></div></div>
-              <label>Jira URL<input value={draft.jiraUrl || ""} onChange={(e) => updateDraft("jiraUrl", e.target.value)} placeholder="https://your-domain.atlassian.net" /></label>
-              <label>Email<input value={draft.jiraEmail || ""} onChange={(e) => updateDraft("jiraEmail", e.target.value)} placeholder="you@company.com" /></label>
-              <label>API token<input type="password" autoComplete="new-password" value={draft.jiraToken || ""}
-                onChange={(e) => updateDraft("jiraToken", e.target.value)} placeholder={settings?.jiraTokenConfigured ? "Configured in environment" : "Enter Jira API token"} /></label>
+              {settings?.managedByEnvironment ? (
+                <p className="hint">Jira credentials are managed in the Vercel project environment variables. Configuration is {settings.jiraUrlConfigured && settings.jiraEmailConfigured && settings.jiraTokenConfigured ? "complete" : "incomplete"}.</p>
+              ) : (
+                <>
+                  <label>Jira URL<input value={draft.jiraUrl || ""} onChange={(e) => updateDraft("jiraUrl", e.target.value)} placeholder="https://your-domain.atlassian.net" /></label>
+                  <label>Email<input value={draft.jiraEmail || ""} onChange={(e) => updateDraft("jiraEmail", e.target.value)} placeholder="you@company.com" /></label>
+                  <label>API token<input type="password" autoComplete="new-password" value={draft.jiraToken || ""}
+                    onChange={(e) => updateDraft("jiraToken", e.target.value)} placeholder={settings?.jiraTokenConfigured ? "Configured in environment" : "Enter Jira API token"} /></label>
+                </>
+              )}
               <div className="button-row"><button type="button" className="secondary" disabled={busy !== ""} onClick={() => testConnection("jira")}>{busy === "jira" ? "Testing…" : "Test connection"}</button></div>
             </section>
             <section className="setting-card">
               <div className="card-title"><span className="card-icon violet">✦</span><div><h2>LLM configuration</h2><p>Choose and test your AI provider</p></div></div>
               <label className="provider-choice"><input type="radio" name="settings-provider" checked={provider === "ollama"} onChange={() => chooseProvider("ollama")} /> Ollama local connection</label>
-              <label>Ollama URL<input value={draft.ollamaUrl || ""} onChange={(e) => updateDraft("ollamaUrl", e.target.value)} placeholder="Set OLLAMA_BASE_URL in .env" /></label>
               <label className="provider-choice"><input type="radio" name="settings-provider" checked={provider === "groq"} onChange={() => chooseProvider("groq")} /> Groq.com</label>
-              <label>Groq API key<input type="password" autoComplete="new-password" value={draft.groqApiKey || ""}
-                onChange={(e) => updateDraft("groqApiKey", e.target.value)} placeholder={settings?.ai.groqKeyConfigured ? "Configured in environment" : "Enter Groq API key"} /></label>
+              {settings?.managedByEnvironment ? (
+                <p className="hint">AI credentials and service URLs are managed in the Vercel project environment variables.</p>
+              ) : (
+                <>
+                  <label>Ollama URL<input value={draft.ollamaUrl || ""} onChange={(e) => updateDraft("ollamaUrl", e.target.value)} placeholder="Set OLLAMA_BASE_URL in .env" /></label>
+                  <label>Groq API key<input type="password" autoComplete="new-password" value={draft.groqApiKey || ""}
+                    onChange={(e) => updateDraft("groqApiKey", e.target.value)} placeholder={settings?.ai.groqKeyConfigured ? "Configured in environment" : "Enter Groq API key"} /></label>
+                </>
+              )}
               <div className="button-row"><button type="button" className="secondary" disabled={busy !== ""} onClick={() => testConnection("ai")}>{busy === "ai" ? "Testing…" : `Test ${provider === "groq" ? "Groq" : "local LLM"}`}</button></div>
               <p className="hint">Available models are loaded from the selected provider. Choose one on the generator page.</p>
             </section>
-            <div className="save-row"><button className="primary" disabled={busy !== ""}>{busy === "save" ? "Saving…" : "Save settings"}</button></div>
+            {!settings?.managedByEnvironment && <div className="save-row"><button className="primary" disabled={busy !== ""}>{busy === "save" ? "Saving…" : "Save settings"}</button></div>}
           </form>
           {notice && <p className="notice settings-notice" role="status">{notice}</p>}
         </section>

@@ -28,15 +28,19 @@ const config = {
   groqApiKey: process.env.GROQ_API_KEY || "",
   ollamaUrl: process.env.OLLAMA_BASE_URL || ""
 };
+const managedByEnvironment = Boolean(process.env.VERCEL);
 
 const app = express();
 app.use(express.json({ limit: "1mb" }));
 
 function safeSettings() {
   return {
-    jiraUrl: config.jiraUrl,
-    jiraEmail: config.jiraEmail,
+    jiraUrl: managedByEnvironment ? "" : config.jiraUrl,
+    jiraEmail: managedByEnvironment ? "" : config.jiraEmail,
+    jiraUrlConfigured: Boolean(config.jiraUrl),
+    jiraEmailConfigured: Boolean(config.jiraEmail),
     ollamaUrl: config.ollamaUrl,
+    managedByEnvironment,
     jiraTokenConfigured: Boolean(config.jiraToken),
     ai: {
       groqKeyConfigured: Boolean(config.groqApiKey),
@@ -46,6 +50,7 @@ function safeSettings() {
 }
 
 function updateConfig(body) {
+  if (managedByEnvironment) return;
   for (const key of ["jiraUrl", "jiraEmail", "jiraToken", "groqApiKey", "ollamaUrl"]) {
     if (typeof body[key] === "string" && body[key].trim()) {
       config[key] = key === "jiraUrl" ? normalizeJiraUrl(body[key].trim()) : body[key].trim();
@@ -83,8 +88,11 @@ async function jiraRequest(pathname) {
     throw new Error("Jira returned a non-JSON response. Check JIRA_URL and Jira authentication.");
   }
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
-      throw new Error("Jira authentication failed or access was denied. Check the configured account and permissions.");
+    if (response.status === 401) {
+      throw new Error("Jira returned HTTP 401. The email and API token were rejected; verify they belong to the same account and the token is active.");
+    }
+    if (response.status === 403) {
+      throw new Error("Jira returned HTTP 403 (access denied). Check the Atlassian organization API-token policy and the account's Jira access.");
     }
     if (response.status === 404) throw new Error("Jira issue or endpoint was not found or is not accessible.");
     throw new Error(`Jira request failed with status ${response.status}.`);
@@ -110,7 +118,9 @@ async function testJira(body) {
 
 async function testAi(body) {
   if (body.provider === "groq") {
-    if (typeof body.groqApiKey === "string" && body.groqApiKey.trim()) config.groqApiKey = body.groqApiKey.trim();
+    if (!managedByEnvironment && typeof body.groqApiKey === "string" && body.groqApiKey.trim()) {
+      config.groqApiKey = body.groqApiKey.trim();
+    }
     if (!config.groqApiKey) throw new Error("Groq API key is missing. Configure GROQ_API_KEY in the parent .env or enter it here.");
     const response = await fetch("https://api.groq.com/openai/v1/models", {
       headers: { Authorization: `Bearer ${config.groqApiKey}` },
@@ -120,7 +130,9 @@ async function testAi(body) {
     return { message: "Groq API connection successful." };
   }
 
-  if (typeof body.ollamaUrl === "string" && body.ollamaUrl.trim()) config.ollamaUrl = body.ollamaUrl.trim();
+  if (!managedByEnvironment && typeof body.ollamaUrl === "string" && body.ollamaUrl.trim()) {
+    config.ollamaUrl = body.ollamaUrl.trim();
+  }
   if (!config.ollamaUrl) throw new Error("Ollama URL is missing. Set OLLAMA_BASE_URL in the parent .env or enter it here.");
   const response = await fetch(`${config.ollamaUrl.replace(/\/+$/, "")}/api/tags`, {
     signal: AbortSignal.timeout(10000)
@@ -237,6 +249,9 @@ async function generateWithOllama(prompt, model) {
 
 app.get("/api/settings", (_req, res) => res.json(safeSettings()));
 app.post("/api/settings", (req, res) => {
+  if (managedByEnvironment) {
+    return res.status(403).json({ error: "Manage shared credentials in the Vercel project environment variables." });
+  }
   try {
     updateConfig(req.body || {});
     res.json(safeSettings());
@@ -244,15 +259,15 @@ app.post("/api/settings", (req, res) => {
     res.status(400).json({ error: error.message });
   }
 });
-app.post("/api/test/jira", async (req, res) => {
+app.post(["/api/test/jira", "/api/test-jira"], async (req, res) => {
   try { res.json(await testJira(req.body || {})); }
   catch (error) { res.status(400).json({ error: error.message }); }
 });
-app.post("/api/test/ai", async (req, res) => {
+app.post(["/api/test/ai", "/api/test-ai"], async (req, res) => {
   try { res.json(await testAi(req.body || {})); }
   catch (error) { res.status(400).json({ error: error.message }); }
 });
-app.get("/api/models/:provider", async (req, res) => {
+app.get(["/api/models/:provider", "/api/models-:provider"], async (req, res) => {
   try { res.json({ models: await availableModels(req.params.provider) }); }
   catch (error) { res.status(400).json({ error: error.message }); }
 });
@@ -283,15 +298,21 @@ app.use((error, _req, res, next) => {
   next(error);
 });
 
-const dist = path.join(root, "dist");
-app.use(express.static(dist));
+const staticFiles = path.resolve(project, "public");
+app.use(express.static(staticFiles));
 app.get("*", (_req, res, next) => {
-  res.sendFile(path.join(dist, "index.html"), (error) => {
+  res.sendFile(path.join(staticFiles, "index.html"), (error) => {
     if (error) next();
   });
 });
 
 const port = Number(process.env.PORT || 3001);
-app.listen(port, "127.0.0.1", () => {
-  console.log(`QA Test Plan backend listening on http://127.0.0.1:${port}`);
-});
+export default app;
+
+const isDirectExecution = process.argv[1] &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isDirectExecution) {
+  app.listen(port, "127.0.0.1", () => {
+    console.log(`QA Test Plan backend listening on http://127.0.0.1:${port}`);
+  });
+}

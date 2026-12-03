@@ -13,7 +13,7 @@ Open `http://127.0.0.1:5173`.
 
 ## Configuration
 
-The backend reads `../.env` and never returns credential values to the browser:
+For local development, the backend reads `../.env` and never returns credential values to the browser:
 
 ```text
 JIRA_URL=
@@ -23,11 +23,17 @@ GROQ_API_KEY=
 OLLAMA_BASE_URL=
 ```
 
-The existing parent `.env` provides the Jira URL, email, Jira token, and Groq API key. Choose the model from the provider's available-model list in the app. Ollama also needs its base URL. Settings entered in the UI are held in backend memory for this run and are not written to disk.
+The local parent `.env` can provide the Jira URL, email, Jira token, and Groq API key. Settings entered in the local UI are held in backend memory for that run and are not written to disk.
+
+For Vercel, configure `JIRA_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN`, `GROQ_API_KEY`, and optionally `OLLAMA_BASE_URL` as project environment variables. Do not commit or upload `.env` files. The deployed Settings page is read-only for credentials; changes must be made in Vercel and redeployed.
 
 ## Use
 
-Enter a Jira issue key, select Groq or Ollama, load the available models, choose one, and generate a draft. Use Settings to test Jira or AI connectivity. Plans follow the parent `01_plan/Testplan.md` template and require human review.
+Enter a Jira issue key, select Groq or Ollama, choose a model, and generate a draft. Use Settings to test Jira or AI connectivity. Plans follow the parent `01_plan/Testplan.md` template and require human review.
+
+## Deploy to Vercel
+
+Set the Vercel project root to this folder's parent, `01_Inteligent_Test_Plan`. Its `vercel.json` configures the install and build commands and bundles the plan template with the API function. Add the environment variables above in Vercel Project Settings, enable Deployment Protection before sharing the URL, then deploy using the Vercel CLI after signing in locally with `vercel login` and running `vercel --prod` from the project root.
 
 ## Verification
 
