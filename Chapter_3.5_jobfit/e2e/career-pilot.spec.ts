@@ -25,3 +25,9 @@ test('quick add opens the job form and profile opens settings', async ({ page })
   await page.getByRole('button', { name: 'Open profile settings' }).click()
   await expect(page.getByRole('heading', { name: 'Settings & Backup' })).toBeVisible()
 })
+
+test('notifications button opens follow-ups', async ({ page }) => {
+  await page.goto('/dashboard')
+  await page.getByRole('button', { name: 'Notifications' }).click()
+  await expect(page.getByRole('heading', { name: 'Follow-ups & Calendar' })).toBeVisible()
+})

@@ -35,7 +35,7 @@ export function Topbar({ onMenu }: TopbarProps) {
           <Plus size={17} />
           <span>Quick Add</span>
         </button>
-        <button className="icon-button" type="button" aria-label="Notifications">
+        <button className="icon-button" type="button" aria-label="Notifications" onClick={() => navigate('/follow-ups')}>
           <Bell size={18} />
         </button>
         <button
